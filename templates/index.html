@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EdgeLabs Salary Slip Generator</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+</head>
+<body>
+
+    <div class="container">
+        <!-- Application Header -->
+        <header>
+            <h1>Salary Slip Generator</h1>
+            <p>Upload your monthly attendance & salary sheet to instantly generate styled pay slips</p>
+        </header>
+
+        <div class="app-grid">
+            <!-- Upload Module -->
+            <section class="upload-container">
+                <div class="glass-card" id="upload-card">
+                    <!-- Loading Spinner Overlay -->
+                    <div class="loading-overlay" id="loading-overlay">
+                        <div class="spinner"></div>
+                        <h3>Parsing Salary Sheet...</h3>
+                        <p style="color: var(--text-muted); font-size: 0.85rem; margin-top: 0.2rem;">Analyzing column structures and mapping employee records</p>
+                    </div>
+
+                    <h2 style="font-size: 1.4rem; margin-bottom: 1.5rem; display: flex; align-items: center; gap: 0.6rem;">
+                        <i class="fa-solid fa-file-excel" style="color: var(--secondary);"></i>
+                        Upload Salary Sheet
+                    </h2>
+
+                    <!-- Drag and Drop Box -->
+                    <div class="upload-zone" id="drop-zone">
+                        <i class="fa-solid fa-cloud-arrow-up upload-icon"></i>
+                        <p>Drag and drop your Excel file here</p>
+                        <p class="upload-sub">or click to browse from your computer</p>
+                        <span class="badge" style="margin-top: 1rem;">Supports .xlsx, .xls</span>
+                        
+                        <form id="upload-form" style="display: none;">
+                            <input type="file" id="file-input" name="file" accept=".xlsx, .xls">
+                        </form>
+                    </div>
+
+                    <!-- Status Banner -->
+                    <div class="status-msg" id="status-banner">
+                        <i class="fa-solid" id="status-icon"></i>
+                        <span id="status-text"></span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Discovered Records Module -->
+            <section class="results-container" id="results-section">
+                <div class="glass-card">
+                    <div class="results-header">
+                        <h2 class="results-title">
+                            <i class="fa-solid fa-users" style="color: var(--primary);"></i>
+                            Discovered Employees
+                            <span class="badge" id="employee-count">0</span>
+                        </h2>
+                        
+                        <a href="{{ url_for('download_all') }}" class="btn btn-secondary" id="download-all-btn">
+                            <i class="fa-solid fa-file-zipper"></i>
+                            Download All (ZIP)
+                        </a>
+                    </div>
+
+                    <div class="table-wrapper">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Emp Code</th>
+                                    <th>Employee Name</th>
+                                    <th>Department</th>
+                                    <th>Month</th>
+                                    <th>Net pay</th>
+                                    <th style="text-align: right;">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="employee-table-body">
+                                <!-- Dynamically filled by Javascript -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <!-- Interface Controller Logic -->
+    <script>
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const statusBanner = document.getElementById('status-banner');
+        const statusIcon = document.getElementById('status-icon');
+        const statusText = document.getElementById('status-text');
+        
+        const resultsSection = document.getElementById('results-section');
+        const employeeCountBadge = document.getElementById('employee-count');
+        const employeeTableBody = document.getElementById('employee-table-body');
+
+        // Drag & Drop event bindings
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, (e) => {
+                e.preventDefault();
+                dropZone.classList.add('dragover');
+            }, false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, (e) => {
+                e.preventDefault();
+                dropZone.classList.remove('dragover');
+            }, false);
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            if (files.length > 0) {
+                handleFileUpload(files[0]);
+            }
+        });
+
+        dropZone.addEventListener('click', () => {
+            fileInput.click();
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                handleFileUpload(e.target.files[0]);
+            }
+        });
+
+        // AJAX File Uploader & Parser Display
+        function handleFileUpload(file) {
+            if (!file.name.endsWith('.xlsx') && !file.name.endsWith('.xls')) {
+                showStatus('Invalid file format. Please upload a .xlsx or .xls file.', 'error');
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            // Active loading overlay
+            loadingOverlay.classList.add('active');
+            statusBanner.style.display = 'none';
+
+            fetch('/upload', {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(data => {
+                loadingOverlay.classList.remove('active');
+                
+                if (data.success) {
+                    showStatus(`Successfully parsed base sheet! Discovered ${data.employees.length} employee records.`, 'success');
+                    renderEmployeeTable(data.employees);
+                } else {
+                    showStatus(data.error || 'Failed to parse the uploaded Excel sheet.', 'error');
+                    resultsSection.classList.remove('active');
+                }
+            })
+            .catch(error => {
+                loadingOverlay.classList.remove('active');
+                showStatus('An unexpected connection error occurred while uploading.', 'error');
+                resultsSection.classList.remove('active');
+                console.error(error);
+            });
+        }
+
+        // Render Discovered Records
+        function renderEmployeeTable(employees) {
+            employeeTableBody.innerHTML = '';
+            employeeCountBadge.textContent = employees.length;
+
+            employees.forEach(emp => {
+                const tr = document.createElement('tr');
+                
+                // Format Net Pay nicely
+                const formattedPay = new Intl.NumberFormat('en-IN', {
+                    style: 'currency',
+                    currency: 'INR',
+                    maximumFractionDigits: 0
+                }).format(emp.display_net_pay);
+
+                tr.innerHTML = `
+                    <td style="font-weight: 600; color: var(--secondary);">${emp.display_code}</td>
+                    <td>
+                        <div style="font-weight: 500;">${emp.display_name}</div>
+                        <div style="font-size: 0.8rem; color: var(--text-muted);">${emp.designation || 'Staff'}</div>
+                    </td>
+                    <td>${emp.department || 'N/A'}</td>
+                    <td><span class="badge" style="background: rgba(124,58,237,0.1); border-color: rgba(124,58,237,0.2); color: var(--primary);">${emp.display_month}</span></td>
+                    <td style="font-weight: 600; font-family: 'Outfit';">${formattedPay}</td>
+                    <td style="text-align: right;">
+                        <div style="display: flex; gap: 0.5rem; justify-content: flex-end; align-items: center;">
+                            <a href="/slip/${emp.row_num}" target="_blank" class="btn btn-action" title="Preview Slip" style="background: rgba(124, 58, 237, 0.1); border-color: rgba(124, 58, 237, 0.2); color: var(--primary);">
+                                <i class="fa-solid fa-eye"></i>
+                                Preview
+                            </a>
+                            <a href="/download/${emp.row_num}" target="_blank" class="btn btn-action" title="Download Excel format" style="background: rgba(16, 185, 129, 0.1); border-color: rgba(16, 185, 129, 0.2); color: var(--text-success);">
+                                <i class="fa-solid fa-file-excel"></i>
+                                Excel
+                            </a>
+                            <button type="button" onclick="event.preventDefault(); event.stopPropagation(); downloadPDF(${emp.row_num}, '${emp.display_name.replace(/'/g, "\\'")}', '${emp.display_code}')" class="btn btn-action" title="Download PDF format" style="background: rgba(244, 63, 94, 0.1); border-color: rgba(244, 63, 94, 0.2); color: var(--text-error); font-family: inherit;">
+                                <i class="fa-solid fa-file-pdf"></i>
+                                PDF
+                            </button>
+                        </div>
+                    </td>
+                `;
+                employeeTableBody.appendChild(tr);
+            });
+
+            // Reveal grid container with elegant animation
+            resultsSection.classList.add('active');
+        }
+
+        // Generate and download premium PDF client-side
+        function downloadPDF(rowNum, empName, empCode) {
+            showStatus(`Generating PDF slip for ${empName}...`, 'success');
+            
+            // Open slip in new window and trigger its PDF generation
+            const slipWindow = window.open(`/slip/${rowNum}`, '_blank');
+            if (!slipWindow) {
+                showStatus('Please allow pop-ups to download the PDF.', 'error');
+                return;
+            }
+            
+            slipWindow.onload = function() {
+                // Wait a little for the page to fully load, then call generatePDF
+                setTimeout(() => {
+                    try {
+                        slipWindow.generatePDF();
+                        showStatus(`Successfully downloaded PDF for ${empName}!`, 'success');
+                    } catch (err) {
+                        showStatus(`Failed to generate PDF: ${err.message}`, 'error');
+                        console.error(err);
+                    }
+                }, 1000);
+            };
+        }
+
+        // Status Banner Controller
+        function showStatus(message, type) {
+            statusBanner.className = `status-msg ${type}`;
+            statusText.textContent = message;
+            
+            if (type === 'error') {
+                statusIcon.className = 'fa-solid fa-circle-exclamation';
+            } else {
+                statusIcon.className = 'fa-solid fa-circle-check';
+            }
+            
+            statusBanner.style.display = 'flex';
+        }
+    </script>
+</body>
+</html>
